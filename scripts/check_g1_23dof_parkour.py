@@ -44,7 +44,7 @@ try:
     assert "g1_29dof" in old_cfg.scene.robot.spawn.asset_path
     assert "g1_23dof_motion_reference" not in old_cfg.scene.motion_reference.motion_buffers["run_walk"].path
     train_cfg = parse_env_cfg(train_task)
-    assert train_cfg.scene.num_envs == 512
+    assert train_cfg.scene.num_envs == 4096
     agent_cfg = load_cfg_from_registry(play_task, "instinct_rl_cfg_entry_point")
     assert agent_cfg.max_iterations == 30000 and agent_cfg.experiment_name == "g1_23dof_parkour"
     cfg = parse_env_cfg(play_task, num_envs=1)

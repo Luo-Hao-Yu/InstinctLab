@@ -3,14 +3,21 @@
 import copy
 from pathlib import Path
 
-from isaaclab.managers import TerminationTermCfg
+from isaaclab.managers import CurriculumTermCfg, TerminationTermCfg
 from isaaclab.utils import configclass
 
-from instinctlab.assets.unitree_g1_23dof import G1_23DOF_ACTION_SCALE, G1_23DOF_CFG, G1_23DOF_LINKS, g1_23dof_symmetry
+from instinctlab.assets.unitree_g1_23dof import (
+    G1_23DOF_ACTION_SCALE,
+    G1_23DOF_BASELINE_ACTUATORS,
+    G1_23DOF_CFG,
+    G1_23DOF_LINKS,
+    g1_23dof_symmetry,
+)
 from instinctlab.motion_reference import MotionReferenceManager
 from instinctlab.sensors import get_link_prim_targets
 from instinctlab.tasks.parkour import mdp
 
+from .g1_23dof_baseline_scene import BASELINE_TERRAINS_CFG, BASELINE_VELOCITY_CFG
 from .g1_parkour_target_amp_cfg import G1ParkourRoughEnvCfg, G1ParkourRoughEnvCfg_PLAY, motion_reference_cfg
 
 
@@ -58,20 +65,69 @@ def _configure_robot(cfg):
     cfg.scene.motion_reference = reference
 
 
+def _configure_baseline_scene(cfg):
+    """应用原 Parkour 混合地形、速度指令和隐式 PD 配置。"""
+    cfg.scene.robot.actuators = copy.deepcopy(G1_23DOF_BASELINE_ACTUATORS)
+    # Match the URDF import setting from the original 29DoF training run.
+    cfg.scene.robot.spawn.self_collision = False
+    cfg.scene.terrain.terrain_generator = copy.deepcopy(BASELINE_TERRAINS_CFG)
+    cfg.scene.terrain.max_init_terrain_level = 5
+    cfg.commands.base_velocity = copy.deepcopy(BASELINE_VELOCITY_CFG)
+    cfg.events.reset_base.func = mdp.reset_root_state_uniform
+    cfg.events.reset_base.params["pose_range"] = {
+        "x": (-0.1, 0.1),
+        "y": (-0.1, 0.1),
+        "yaw": (-0.1, 0.1),
+    }
+    cfg.curriculum.terrain_levels = CurriculumTermCfg(
+        func=mdp.tracking_exp_vel,
+        params={"lin_vel_threshold": (0.3, 0.6), "ang_vel_threshold": (0.0, 0.0)},
+    )
+    cfg.terminations.crossing_out_bound = None
+
+
 @configclass
 class G1Parkour23DofEnvCfg(G1ParkourRoughEnvCfg):
-    """训练环境：继承 Parkour 配置，并启用 23DoF 机器人和参考动作。"""
+    """训练环境：沿用原 29DoF 训练的混合地形和隐式 PD。"""
 
     def __post_init__(self):
         super().__post_init__()
         _configure_robot(self)
+        _configure_baseline_scene(self)
+        self.episode_length_s = 20.0
         # 默认并行环境数；启动训练时可通过 --num_envs 覆盖。
         self.scene.num_envs = 4096
 
 
 @configclass
+class G1Parkour23DofPlatformCourseEnvCfg(G1ParkourRoughEnvCfg):
+    """Ten-platform training for the G1 23DoF robot."""
+
+    def __post_init__(self):
+        super().__post_init__()
+        _configure_robot(self)
+
+
+@configclass
 class G1Parkour23DofEnvCfg_PLAY(G1ParkourRoughEnvCfg_PLAY):
-    """播放环境：继承基础播放配置，并与训练使用相同的回合时长和高度终止条件。"""
+    """原 Parkour 混合地形的播放环境。"""
+
+    def __post_init__(self):
+        super().__post_init__()
+        _configure_robot(self)
+        _configure_baseline_scene(self)
+        # 沿用原项目播放时的地块数量与无墙设置。
+        terrain = self.scene.terrain.terrain_generator
+        terrain.num_rows = 4
+        terrain.num_cols = 10
+        for sub_terrain in terrain.sub_terrains.values():
+            sub_terrain.wall_prob = [0.0, 0.0, 0.0, 0.0]
+        self.commands.base_velocity.debug_vis = True
+
+
+@configclass
+class G1Parkour23DofPlatformCourseEnvCfg_PLAY(G1ParkourRoughEnvCfg_PLAY):
+    """十平台专项模型的播放环境。"""
 
     def __post_init__(self):
         super().__post_init__()

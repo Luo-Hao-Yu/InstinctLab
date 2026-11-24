@@ -1,8 +1,9 @@
 # G1 23dof Parkour
 
-The current shared terrain configuration specializes in a straight course of ten
-90×60 cm rough platforms separated by 10–35 cm gaps, with three terrain types.
-See [the gap-crossing task guide](GAP_CROSSING.md) for changes, validation, and training commands.
+The default 23DoF training task follows the original 29DoF run
+`g1_parkour/20261009_200640` for its mixed terrains, environment settings
+and PPO/AMP hyperparameters. The ten-platform course has separate training and
+playback tasks. See [the gap-crossing task guide](GAP_CROSSING.md).
 
 This task uses Unitree's official `g1_23dof.urdf`, its pelvis root, joint axes,
 inertias and joint/motor limits. Source attribution and the pinned revision are in
@@ -39,10 +40,10 @@ its root frame and waist-yaw convention differ.
 ```bash
 ./scripts/env.sh scripts/instinct_rl/train.py \
   --task=Instinct-Parkour-Target-Amp-G1-23dof-v0 \
-  --headless --livestream=0 --num_envs=512
+  --headless --livestream=0 --num_envs=4096
 ```
 
-The defaults are 512 environments, 30,000 iterations and a checkpoint every 5,000 iterations.
+The defaults are 4,096 environments, 30,000 iterations and a checkpoint every 5,000 iterations.
 Runs are saved to `logs/instinct_rl/g1_23dof_parkour/<run>/`.
 Start a new run: a 29dof checkpoint has different policy/AMP dimensions and cannot
 be resumed directly. The depth encoder architecture is unchanged, but no weights
@@ -50,7 +51,8 @@ are transferred automatically.
 
 ## Play with WebRTC
 
-Replace `<run>` with a directory name from `logs/instinct_rl/g1_23dof_parkour`:
+The default Play task uses the original mixed terrains. Replace `<run>` with a
+directory name from `logs/instinct_rl/g1_23dof_parkour`:
 
 ```bash
 ./scripts/env.sh source/instinctlab/instinctlab/tasks/parkour/scripts/play.py \
@@ -61,6 +63,9 @@ Replace `<run>` with a directory name from `logs/instinct_rl/g1_23dof_parkour`:
 
 Only one simulator can use the default streaming ports at a time. For playback
 through the same local-network WebRTC setup, connect to the server's IP address.
+
+For the ten-platform scene, use `Instinct-Parkour-Target-Amp-G1-23dof-PlatformCourse-Play-v0`
+with the corresponding [course checkpoint](GAP_CROSSING.md).
 
 ## Export without playback
 
@@ -112,10 +117,12 @@ and 32 steps driven by ONNX, compared against PyTorch actions:
   --headless --livestream=0
 ```
 
-The 23dof task uses the official rubber hands and feet, without the custom shoes
-of the original 29dof Parkour task. It reuses the Parkour PD gain and delay design;
-motor limits come from the official 23dof URDF. These nominal values do not replace
-checking the model revision and calibration of the physical robot.
+The mixed-terrain training task uses implicit PD with the original 29DoF gains,
+damping and armature for shared joints. Torque and velocity caps use the stricter
+of the original training cap and the official 23DoF URDF. The 23DoF robot keeps
+its pelvis root, original feet, spawn height and foot geometry settings, and
+uses the converted motion references. The ten-platform task and its Play task
+use the delayed PD settings used to train the existing ten-platform checkpoint.
 
 ## Local verification (2026-10-16)
 

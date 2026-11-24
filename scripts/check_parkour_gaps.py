@@ -36,7 +36,7 @@ try:
     from instinctlab.utils.wrappers import InstinctRlVecEnvWrapper
 
     args.output.mkdir(parents=True, exist_ok=True)
-    task = "Instinct-Parkour-Target-Amp-G1-23dof-v0"
+    task = "Instinct-Parkour-Target-Amp-G1-23dof-PlatformCourse-v0"
     cfg = parse_env_cfg(task, num_envs=20)
     cfg.sim.enable_scene_query_support = True
     terrain_cfg = cfg.scene.terrain.terrain_generator
@@ -45,7 +45,7 @@ try:
     assert cfg.commands.base_velocity.resampling_time_range[0] > cfg.episode_length_s
     assert cfg.commands.base_velocity.rel_standing_envs == 0
     assert cfg.commands.base_velocity.ranges.ang_vel_z == (0.0, 0.0)
-    play = parse_env_cfg("Instinct-Parkour-Target-Amp-G1-23dof-Play-v0")
+    play = parse_env_cfg("Instinct-Parkour-Target-Amp-G1-23dof-PlatformCourse-Play-v0")
     assert play.episode_length_s == cfg.episode_length_s and play.terminations.root_height is not None
 
     measurements = []

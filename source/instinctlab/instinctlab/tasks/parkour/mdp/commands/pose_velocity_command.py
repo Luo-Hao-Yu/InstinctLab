@@ -276,11 +276,12 @@ class PoseVelocityCommand(CommandTerm):
             self.vel_command_b[:, 0] = torch.clamp(vx, min=min_x, max=max_x)
             self.vel_command_b[:, 1] = torch.clamp(vy, min=min_y, max=max_y)
 
-        self.vel_command_b[:, 2] = torch.clamp(
-            self.vel_command_b[:, 2],
-            self.ang_vel_z_range[:, 0],
-            self.ang_vel_z_range[:, 1],
+        yaw_min, yaw_max = (
+            (self.ang_vel_z_range[:, 0], self.ang_vel_z_range[:, 1])
+            if self.cfg.use_terrain_yaw_limits
+            else self.cfg.ranges.ang_vel_z
         )
+        self.vel_command_b[:, 2] = torch.clamp(self.vel_command_b[:, 2], yaw_min, yaw_max)
         self.vel_command_b[:] *= (target_dist > self.cfg.target_dis_threshold).unsqueeze(-1)
         self.vel_command_b[:, :2] *= (
             (torch.norm(self.vel_command_b[:, :2], dim=1) > self.cfg.lin_vel_threshold).float().unsqueeze(-1)

@@ -1,8 +1,9 @@
 # G1 23DoF 连续十平台跨沟任务
 
 尺寸按厘米解释：每个平台沿前进方向长 **90 cm**，横向宽 **60 cm**。
-当前 `Instinct-Parkour-Target-Amp-G1-23dof-v0` 的沟壑场景为一条直线排列的 **10 个平台、9 处间隙**。
-地形与 CommandsCfg 修改于共享的 `config/parkour_env_cfg.py`，因此引用它的 29DoF Parkour 任务也使用新场景。
+`Instinct-Parkour-Target-Amp-G1-23dof-PlatformCourse-v0` 的沟壑场景为一条直线排列的 **10 个平台、9 处间隙**。
+`Instinct-Parkour-Target-Amp-G1-23dof-v0` 使用原 30,000 轮模型的九种混合地形。
+共享的 `config/parkour_env_cfg.py` 仍为 29DoF Parkour 和十平台任务提供专项配置。
 机器人、动作维度、AMP 数据集和已有检查点没有改变。
 
 ## 地形与路线
@@ -47,7 +48,7 @@
 
 成功后仍在当前回合保持站立；回合结束没有随后跌倒或越界才增加地形难度。未完成整段或随后失败则降级。
 站立/普通粗糙地面不计跨沟成功，混合环境日志均值不是纯平台路线成功率。正式评估应只统计路线回合，记录九次跨越进度、整段成功和失败终止。
-23DoF Play 同样采用 60 s 时长和训练的高度、越界终止条件，初始难度可覆盖全部十级。
+23DoF 十平台专项播放同样采用 60 s 时长和训练的高度、越界终止条件，初始难度可覆盖全部十级。
 
 ## 续训
 
@@ -55,7 +56,7 @@
 
 ```bash
 ./scripts/env.sh scripts/instinct_rl/train.py \
-  --task=Instinct-Parkour-Target-Amp-G1-23dof-v0 \
+  --task=Instinct-Parkour-Target-Amp-G1-23dof-PlatformCourse-v0 \
   --headless --livestream=0 --num_envs=512 \
   --resume \
   --load_run=/workspace/instinctlab/logs/instinct_rl/g1_23dof_parkour/20261018_102434 \
@@ -71,7 +72,7 @@
 
 ```bash
 ./scripts/env.sh source/instinctlab/instinctlab/tasks/parkour/scripts/play.py \
-  --task=Instinct-Parkour-Target-Amp-G1-23dof-Play-v0 \
+  --task=Instinct-Parkour-Target-Amp-G1-23dof-PlatformCourse-Play-v0 \
   --load_run=/workspace/instinctlab/logs/instinct_rl/g1_23dof_platform_course/<新运行目录> \
   --checkpoint=model_40000.pt \
   --num_envs=1 --livestream=2

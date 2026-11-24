@@ -24,7 +24,9 @@ parser.add_argument(
     "--disable_fabric", action="store_true", default=False, help="Disable fabric and use USD I/O operations."
 )
 parser.add_argument("--num_envs", type=int, default=None, help="Number of environments to simulate.")
-parser.add_argument("--task", type=str, default=None, help="Name of the task.")
+parser.add_argument(
+    "--task", type=str, default="Instinct-Parkour-Target-Amp-G1-23dof-Play-v0", help="Name of the task."
+)
 parser.add_argument("--exportonnx", action="store_true", default=False, help="Export policy as ONNX model.")
 parser.add_argument(
     "--export_only", action="store_true", help="Exit after ONNX export without playing (requires --exportonnx)."

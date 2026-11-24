@@ -49,6 +49,9 @@ class PoseVelocityCommandCfg(CommandTermCfg):
     velocity_ranges: dict = None
     """Dictionary containing velocity ranges for different terrains. If not None, the velocity ranges will be set based on the terrain type."""
 
+    use_terrain_yaw_limits: bool = True
+    """Clamp target tracking yaw per terrain. Use the shared ``ranges.ang_vel_z`` when disabled."""
+
     lin_vel_threshold: float = 0.15
     """Minimal threshold for the linear velocity command (in m/s)."""
 

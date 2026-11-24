@@ -34,7 +34,9 @@ gym.register(
 
 for task_id, env_cfg in (
     ("Instinct-Parkour-Target-Amp-G1-23dof-v0", "G1Parkour23DofEnvCfg"),
+    ("Instinct-Parkour-Target-Amp-G1-23dof-PlatformCourse-v0", "G1Parkour23DofPlatformCourseEnvCfg"),
     ("Instinct-Parkour-Target-Amp-G1-23dof-Play-v0", "G1Parkour23DofEnvCfg_PLAY"),
+    ("Instinct-Parkour-Target-Amp-G1-23dof-PlatformCourse-Play-v0", "G1Parkour23DofPlatformCourseEnvCfg_PLAY"),
 ):
     gym.register(
         id=task_id,

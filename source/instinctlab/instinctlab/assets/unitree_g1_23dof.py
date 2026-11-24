@@ -8,6 +8,7 @@ from pathlib import Path
 from .unitree_g1 import (
     G1_29DOF_TORSOBASE_POPSICLE_CFG,
     beyondmimic_action_scale,
+    beyondmimic_g1_29dof_actuators,
     beyondmimic_g1_29dof_delayed_actuators,
 )
 
@@ -33,10 +34,10 @@ def g1_23dof_symmetry(joint_names):
     return mapping, signs
 
 
-def _actuators():
-    """Reuse Parkour gains/delays, remove absent motors and use official motor limits."""
+def _actuators(reference_actuators, *, cap_to_reference=False):
+    """Adapt the reference PD settings to the joints and limits in the 23DoF URDF."""
     actuators = {}
-    for name, original in beyondmimic_g1_29dof_delayed_actuators.items():
+    for name, original in reference_actuators.items():
         cfg = copy.deepcopy(original)
         cfg.joint_names_expr = [
             expr for expr in cfg.joint_names_expr if any(re.fullmatch(expr, joint) for joint in G1_23DOF_JOINT_NAMES)
@@ -58,8 +59,21 @@ def _actuators():
         selected = [
             joint for joint in _joints if any(re.fullmatch(expr, joint.get("name")) for expr in cfg.joint_names_expr)
         ]
-        cfg.effort_limit_sim = {joint.get("name"): float(joint.find("limit").get("effort")) for joint in selected}
-        cfg.velocity_limit_sim = {joint.get("name"): float(joint.find("limit").get("velocity")) for joint in selected}
+        for field, attribute in (("effort_limit_sim", "effort"), ("velocity_limit_sim", "velocity")):
+            reference_limit = getattr(original, field)
+            limits = {}
+            for joint in selected:
+                joint_name = joint.get("name")
+                limit = float(joint.find("limit").get(attribute))
+                if cap_to_reference:
+                    cap = (
+                        next(value for expr, value in reference_limit.items() if re.fullmatch(expr, joint_name))
+                        if isinstance(reference_limit, dict)
+                        else reference_limit
+                    )
+                    limit = min(limit, cap)
+                limits[joint_name] = limit
+            setattr(cfg, field, limits)
         actuators[name] = cfg
     return actuators
 
@@ -70,7 +84,8 @@ G1_23DOF_CFG.spawn.root_link_name = "pelvis"
 G1_23DOF_CFG.spawn.merge_fixed_joints = True
 G1_23DOF_CFG.spawn.self_collision = True
 G1_23DOF_CFG.init_state.pos = (0.0, 0.0, 0.8)
-G1_23DOF_CFG.actuators = _actuators()
+G1_23DOF_CFG.actuators = _actuators(beyondmimic_g1_29dof_delayed_actuators)
+G1_23DOF_BASELINE_ACTUATORS = _actuators(beyondmimic_g1_29dof_actuators, cap_to_reference=True)
 G1_23DOF_ACTION_SCALE = {
     expr: value
     for expr, value in beyondmimic_action_scale.items()
