@@ -30,6 +30,8 @@ try:
     from isaaclab_tasks.utils import load_cfg_from_registry, parse_env_cfg
 
     import instinctlab.tasks  # noqa: F401
+    from check_footholds import check_footholds
+    from instinct_rl.utils.utils import get_subobs_size
     from instinctlab.tasks.parkour.mdp.commands.gap_crossing_command import GapCrossingCommand
     from instinctlab.tasks.parkour.mdp.curriculums import gap_crossing_levels
     from instinctlab.terrains.platform_course import platform_course_bounds
@@ -47,6 +49,18 @@ try:
     assert cfg.commands.base_velocity.ranges.ang_vel_z == (0.0, 0.0)
     play = parse_env_cfg("Instinct-Parkour-Target-Amp-G1-23dof-PlatformCourse-Play-v0")
     assert play.episode_length_s == cfg.episode_length_s and play.terminations.root_height is not None
+    for course in (cfg, play):
+        grid = course.scene.leg_volume_points.points_generator
+        assert grid.func(grid).shape == (100, 3) and (grid.x_min, grid.x_max) == (-0.062, 0.138)
+        assert course.rewards.rewards.foothold_margin.weight == -1.0
+        assert course.rewards.rewards.volume_points_penetration.weight == -4.0
+        assert not course.curriculum.terrain_levels.params["strict"]
+    for suffix in ("", "-Play", "-23dof", "-23dof-Play"):
+        other = parse_env_cfg(f"Instinct-Parkour-Target-Amp-G1{suffix}-v0")
+        assert not hasattr(other, "foothold") and not hasattr(other.rewards.rewards, "foothold_margin")
+        assert other.scene.leg_volume_points.points_generator.x_min == -0.025
+        assert other.commands.base_velocity.class_type != cfg.commands.base_velocity.class_type
+    check_footholds(cfg)
 
     measurements = []
     previews = []
@@ -108,6 +122,7 @@ try:
 
     # Exercise the actual metric with synthetic states, independently of policy quality.
     metric = object.__new__(GapCrossingCommand)
+    metric._debug_vis_handle = None
     metric._env = SimpleNamespace(step_dt=0.02, max_episode_length=3000, num_envs=1, device="cpu")
     metric.cfg = cfg.commands.base_velocity
     metric.robot = SimpleNamespace(
@@ -205,6 +220,9 @@ try:
     )
     gap_crossing_levels(fake_env, torch.arange(4))
     assert moves == [([False, True, False, True], [True, False, True, False])]
+    fake_command.safe_crossing_success = torch.tensor([False, False, True, False])
+    gap_crossing_levels(fake_env, torch.arange(4), strict=True)
+    assert moves[-1] == ([False, False, False, True], [True, True, True, False])
 
     # Keep the full training terrain so patch sampling covers every difficulty.
     cfg.curriculum.terrain_levels = None
@@ -252,6 +270,10 @@ try:
         model.to(env.device).eval()
         state = torch.load(args.checkpoint, map_location=env.device, weights_only=True)
         model.load_state_dict(state["model_state_dict"], strict=True)
+        assert env.num_actions == 23 and get_subobs_size(env.get_obs_format()["policy"]) == 5232
+        assert get_subobs_size(env.get_obs_format()["critic"]) == 5256
+        for group in ("amp_policy", "amp_reference"):
+            assert get_subobs_size(env.get_obs_format()[group]) == 550
         initial_goals = command.pos_command_w.clone()
         reset_seen = torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
         for _ in range(100):
@@ -259,7 +281,24 @@ try:
             obs, reward, done, _ = env.step(actions)
             reset_seen |= done.bool()
             assert torch.isfinite(obs).all() and torch.isfinite(reward).all() and torch.isfinite(actions).all()
+            assert torch.isfinite(command.footholds.penalty).all()
+            assert not command.footholds.penalty[~command.is_gap_env].any()
             torch.testing.assert_close(command.pos_command_w[~reset_seen], initial_goals[~reset_seen])
+        assert command.footholds.counts["landings"].sum() > 0
+        command.consume_foothold_stats()
+        # Force a timeout on one gap tile and one non-gap tile. Only the former
+        # should be counted. Adjacent environments must advance exactly once.
+        before = command.footholds.age.clone()
+        base.episode_length_buf[[0, 19]] = base.max_episode_length - 1
+        _, _, ended, _ = env.step(model.act_inference(obs))
+        assert ended[0] and ended[19]
+        assert command.footholds.age[0] == command.footholds.age[19] == 0
+        live = ~ended.bool()
+        torch.testing.assert_close(command.footholds.age[live], before[live] + 1)
+        stats = command.consume_foothold_stats()
+        assert stats["route_count"] == (command.is_gap_env & ended.bool()).sum()
+        assert torch.isfinite(torch.stack(list(stats.values()))).all()
+        assert torch.isfinite(torch.stack(list(command.consume_foothold_stats().values()))).all()
         base.reset()
         assert (
             not command.metrics["crossing_success"].any()

@@ -11,6 +11,13 @@ if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
 
 
+def foothold_margin(env: ManagerBasedRLEnv) -> torch.Tensor:
+    """Unsigned cost per supported foot. MultiRewardManager applies the weight and dt."""
+    command = env.command_manager.get_term("base_velocity")
+    command.sample_course()
+    return command.footholds.penalty
+
+
 def feet_air_time(env, command_name: str, vel_threshold: float, sensor_cfg: SceneEntityCfg) -> torch.Tensor:
     """Reward long steps taken by the feet for bipeds.
 

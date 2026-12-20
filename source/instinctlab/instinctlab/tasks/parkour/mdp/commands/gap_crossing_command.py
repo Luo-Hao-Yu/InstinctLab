@@ -3,6 +3,7 @@
 import numpy as np
 import torch
 
+from ..foothold import FootholdTracker
 from .pose_velocity_command import PoseVelocityCommand
 
 
@@ -53,6 +54,9 @@ class GapCrossingCommand(PoseVelocityCommand):
 
     def _update_metrics(self):
         super()._update_metrics()
+        self._update_crossing()
+
+    def _update_crossing(self):
         distance = torch.linalg.vector_norm(self.pos_command_w[:, :2] - self.robot.data.root_pos_w[:, :2], dim=-1)
         bounds = self.course_bounds[self.terrain.terrain_levels, self.terrain.terrain_types]
         feet = self.robot.data.body_pos_w[:, self.feet_ids] - self.terrain.env_origins[:, None, :]
@@ -92,3 +96,82 @@ class GapCrossingCommand(PoseVelocityCommand):
         self.metrics["crossing_success"][:] = torch.maximum(
             self.metrics["crossing_success"], (self.goal_hold_time >= 1.0).float()
         )
+        return bounds, feet, stable
+
+
+class FootholdCrossingCommand(GapCrossingCommand):
+    """Sample the course before auto-reset, including the last physics frame."""
+
+    def __init__(self, cfg, env):
+        super().__init__(cfg, env)
+        self.footholds = FootholdTracker(env.cfg.foothold, self.num_envs, self.device, env.step_dt)
+        self.contact_ids = [self.contact.body_names.index(self.robot.body_names[i]) for i in self.feet_ids]
+        self._sample_step = -1
+        self.totals = {
+            key: torch.zeros((), device=self.device)
+            for key in (*self.footholds.counts, "routes", "safe_routes")
+        }
+        self.min_margin = torch.full((), torch.inf, device=self.device)
+
+    def _update_metrics(self):
+        # Isaac calls this after reset. Only the original velocity logging belongs here.
+        PoseVelocityCommand._update_metrics(self)
+
+    def sample_course(self):
+        if self._sample_step == self._env.common_step_counter:
+            return
+        self._sample_step = self._env.common_step_counter
+        bounds, feet, stable = self._update_crossing()
+        self.footholds.update(
+            feet, self.robot.data.body_quat_w[:, self.feet_ids],
+            self.contact.data.net_forces_w[:, self.contact_ids],
+            bounds, self.platform_half_width, self.is_gap_env, stable,
+        )
+
+    @property
+    def safe_crossing_success(self):
+        return (
+            (self.footholds.success > 0)
+            & (self.metrics["crossing_success"] > 0)
+            & ~self._env.termination_manager.terminated
+        )
+
+    def reset(self, env_ids=None):
+        ids = slice(None) if env_ids is None else env_ids
+        tracker = self.footholds
+        # Only completed gap episodes enter the denominators. Manual resets
+        # (including simulator startup) discard their unfinished statistics.
+        finished = self.is_gap_env[ids] & (tracker.age[ids] > 0) & self._env.termination_manager.dones[ids]
+        self.totals["routes"] += finished.sum()
+        self.totals["safe_routes"] += (finished & self.safe_crossing_success[ids]).sum()
+        for key, values in tracker.counts.items():
+            self.totals[key] += (values[ids] * finished).sum()
+        minimum = tracker.minimum[ids].masked_fill(~finished, torch.inf)
+        self.min_margin.copy_(torch.minimum(self.min_margin, minimum.amin()))
+        tracker.reset(ids)
+        return super().reset(env_ids)
+
+    def consume_foothold_stats(self):
+        """Pool completed episodes before division, once per logging interval."""
+        totals = torch.stack(list(self.totals.values()))
+        minimum = self.min_margin.clone()
+        if torch.distributed.is_initialized():
+            torch.distributed.all_reduce(totals)
+            torch.distributed.all_reduce(minimum, op=torch.distributed.ReduceOp.MIN)
+        for value in self.totals.values():
+            value.zero_()
+        self.min_margin.fill_(torch.inf)
+        data = dict(zip(self.totals, totals.unbind()))
+        steps = data["landings"].clamp_min(1)
+        return {
+            "foothold_margin_mean": data["margin_sum"] / data["support_frames"].clamp_min(1),
+            "foothold_margin_min": torch.where(data["support_frames"] > 0, minimum, 0.0),
+            "foot_landing_area_fraction": data["area_sum"] / steps,
+            "edge_step_rate": data["edge_steps"] / steps,
+            "partial_support_rate": data["partial_steps"] / steps,
+            "gap_contact_count": data["gap_contacts"],
+            "safe_crossing_success": data["safe_routes"] / data["routes"].clamp_min(1),
+            "landing_count": data["landings"],
+            "route_count": data["routes"],
+            "support_frames": data["support_frames"],
+        }

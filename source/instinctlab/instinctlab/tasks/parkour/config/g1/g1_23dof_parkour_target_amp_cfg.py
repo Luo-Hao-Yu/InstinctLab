@@ -3,7 +3,7 @@
 import copy
 from pathlib import Path
 
-from isaaclab.managers import CurriculumTermCfg, TerminationTermCfg
+from isaaclab.managers import CurriculumTermCfg, RewardTermCfg, TerminationTermCfg
 from isaaclab.utils import configclass
 
 from instinctlab.assets.unitree_g1_23dof import (
@@ -16,6 +16,8 @@ from instinctlab.assets.unitree_g1_23dof import (
 from instinctlab.motion_reference import MotionReferenceManager
 from instinctlab.sensors import get_link_prim_targets
 from instinctlab.tasks.parkour import mdp
+from instinctlab.tasks.parkour.mdp.commands.gap_crossing_command import FootholdCrossingCommand
+from instinctlab.tasks.parkour.mdp.foothold import FootholdCfg
 
 from .g1_23dof_baseline_scene import BASELINE_TERRAINS_CFG, BASELINE_VELOCITY_CFG
 from .g1_parkour_target_amp_cfg import G1ParkourRoughEnvCfg, G1ParkourRoughEnvCfg_PLAY, motion_reference_cfg
@@ -99,13 +101,31 @@ class G1Parkour23DofEnvCfg(G1ParkourRoughEnvCfg):
         self.scene.num_envs = 4096
 
 
+def _configure_footholds(cfg):
+    # Virtual envelope only. The 20 cm sole length is measured. The ankle
+    # offset and width are initial estimates from the left/right STL meshes.
+    cfg.scene.leg_volume_points.points_generator = cfg.scene.leg_volume_points.points_generator.replace(
+        x_min=cfg.foothold.sole_x[0], x_max=cfg.foothold.sole_x[1], x_num=10,
+        y_min=cfg.foothold.sole_y[0], y_max=cfg.foothold.sole_y[1], y_num=5,
+        z_min=-0.04, z_max=0.0, z_num=2,
+    )
+    cfg.commands.base_velocity = cfg.commands.base_velocity.replace(class_type=FootholdCrossingCommand)
+    cfg.terminations.crossing_out_bound = TerminationTermCfg(func=mdp.foothold_course_out_of_bounds)
+    cfg.curriculum.terrain_levels = CurriculumTermCfg(func=mdp.gap_crossing_levels, params={"strict": False})
+    cfg.rewards.rewards = copy.deepcopy(cfg.rewards.rewards)
+    cfg.rewards.rewards.foothold_margin = RewardTermCfg(func=mdp.foothold_margin, weight=-1.0)
+
+
 @configclass
 class G1Parkour23DofPlatformCourseEnvCfg(G1ParkourRoughEnvCfg):
     """Ten-platform training for the G1 23DoF robot."""
 
+    foothold: FootholdCfg = FootholdCfg()
+
     def __post_init__(self):
         super().__post_init__()
         _configure_robot(self)
+        _configure_footholds(self)
 
 
 @configclass
@@ -129,9 +149,12 @@ class G1Parkour23DofEnvCfg_PLAY(G1ParkourRoughEnvCfg_PLAY):
 class G1Parkour23DofPlatformCourseEnvCfg_PLAY(G1ParkourRoughEnvCfg_PLAY):
     """十平台专项模型的播放环境。"""
 
+    foothold: FootholdCfg = FootholdCfg()
+
     def __post_init__(self):
         super().__post_init__()
         _configure_robot(self)
+        _configure_footholds(self)
         # 每个播放回合最长 60 秒；根部相对地形基准高度低于 0.5 米时终止。
         self.episode_length_s = 60.0
         self.terminations.root_height = TerminationTermCfg(

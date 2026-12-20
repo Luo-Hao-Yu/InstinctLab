@@ -50,45 +50,117 @@
 站立/普通粗糙地面不计跨沟成功，混合环境日志均值不是纯平台路线成功率。正式评估应只统计路线回合，记录九次跨越进度、整段成功和失败终止。
 23DoF 十平台专项播放同样采用 60 s 时长和训练的高度、越界终止条件，初始难度可覆盖全部十级。
 
-## 续训
+## 23DoF 专项足底约束
 
-从之前的 23DoF 模型继续训练，结果写入独立的平台路线目录：
+[原论文 §3.3、§4.2、附录 A.3、A.8、A.10](https://arxiv.org/pdf/2601.07718v2) 用网格邻面夹角检测锐边，合并线段、构造虚拟圆柱并查询足部体积点穿入量。项目中已有 `GreedyconcatEdgeCylinder`、`VolumePoints` 和权重 −4 的 `volume_points_penetration`。动态项为每点穿入深度乘以点速加 ε 后求和。论文式 (1) 用 1e−3，当前实现用 1e−6。速度为零时二者相差 1000 倍，速度 1 m/s 时相差约 0.1%。第一阶段沿用 1e−6，独立评估静态几何惩罚。
+
+沿用附录 A.8 的专项微调思路，将原专项模型作为起点，维持已有平台与粗糙地面分布及速度范围。本文档的 10000 轮、足底矩形、安全阈值、去抖和严格晋级均为本项目的实验设置。论文 §4.2 的支撑面积指标提供评估依据，下面给出本任务可复现的近似定义。
+
+### 足底尺寸
+
+两只 ankle_roll_link 的 STL 在各自局部坐标系中 X 范围约 −65.84 至 +142.37 mm，Y 绝对值最大 37.84 mm，最低 Z 为 −35.41 mm。网格外包络中心 X 约 +38.26 mm。依据实测 200 mm 总长，先用 +38 mm 中心偏置和 76 mm 宽度。两者待实测校准。URDF 每脚 4 个碰撞球，球心 X 为 −50 或 +120 mm，Z 为 −30 mm，半径 5 mm。两端球心间距 170 mm，球底决定支撑面参考高度 −35 mm。
+
+| 局部量 | 原体积网格 | 新体积网格 |
+| --- | --- | --- |
+| X（mm） | −25 至 +120 | −62 至 +138 |
+| Y（mm） | ±30 | ±38 |
+| Z（mm） | −40 至 0 | −40 至 0 |
+| 每脚点数 | 10×5×2 | 10×5×2 |
+
+![左右足网格、STL 低处顶点与碰撞球](foot_grid.png)
+
+体积网格用于虚拟圆柱穿入。支撑面采用独立的矩形四角和 20×10 个等面积单元中心。修改 `mdp/foothold.py` 的 `FootholdCfg` 默认几何参数可同时配置专项网格和足底平面。若通过 Hydra 单独覆盖 `env.foothold.sole_x` 或 `sole_y`，须另行设置 `env.scene.leg_volume_points.points_generator` 对应轴的上下限，因为网格在配置初始化时建立。物理接触由原 URDF 决定。
+
+### 支撑与软惩罚
+
+足部位置减去地块原点后加上用世界四元数旋转的局部点，地块轴与世界轴平行。按每只脚低位碰撞球的投影独立选择一块平台，优先覆盖球数最多者，平局取更近中心。每个采样点共用该脚所选矩形。顶面支撑须有向上的法向力分量 ≥5 N、竖向力至少等于水平合力、足底朝下，且至少一个球底在该板内并落入名义顶面 ±6 cm 高度带。该高度带给粗糙度和抬跟留出容差。低于高度带的向上支撑且无顶面支撑时记为低处接触。净力和位置是几何近似，难以精确分离同时发生的顶面、侧壁和自碰撞。
+
+对矩形四个角各算到平台四边的有符号距离，取全局最小值 d。每脚独立计算后相加。M 为有效顶面接触，r 为当前连续接触帧数除以确认帧数并截断至 1。
+
+```text
+d = min_over_corners(min(x − xmin, xmax − x, y − ymin, ymax − y))
+cost = Σ M × r × clamp((0.03 − d) / 0.03, 0, 2)²
+reward contribution = −1.0 × cost × 0.02
+```
+
+奖励管理器统一乘负权重和 dt。稳定支撑单脚余量 3、1.5、0、−3 cm 的单步贡献分别为 0、−0.005、−0.02、−0.08。转向和线速度跟踪每项每步上限为 +0.04，停滞还有 `dont_wait` 约束。−1 是首轮消融起点，悬空惩罚可能超过跟踪收益，须用通行速度、停滞和跌倒数据检查。摆动时 M 为零，静止支撑仍有几何成本。已有 `feet_at_plane` 使用两路高度扫描约束离地高度，`step_safety` 使用虚拟穿入最大值，本任务未叠加该项。
+
+![平台中央及前后、侧向悬空示例，图中面积为轴对齐矩形的解析值](margin_cases.png)
+
+### 事件与日志
+
+每回合前 0.2 s 忽略初始化，初始平台上的第一段站立不计为落脚。每脚连续 3 帧确认落脚或违规，连续 2 帧离开才释放落脚状态。同一落脚每类违规至多计一次。有效支撑面积按同一块平台内的平面采样点占比估计，表示**几何覆盖率**，无法反映真实压力分布。3 cm 余量已蕴含几何全覆盖，90% 面积阈值主要量化严重悬空，不另加第二重面积惩罚。
+
+`safe_crossing_success` 要求原成功条件成立，且每块后续平台依次出现至少一只脚的确认安全支撑。最后一块要求双脚安全支撑并满足原稳定条件连续 1 秒。确认的踩边、部分支撑或无效受力会保留至结束，之后跌倒或越界也判失败。脚部事件只记分，终止仍由原有条件决定。默认按原判据晋级。待严格成功率有区分度后，可在训练命令末尾加 `env.curriculum.terrain_levels.params.strict=true`。
+
+终止管理器在物理更新后、奖励与自动重置前采样，按控制步缓存一次。课程先读取终止帧，命令重置时再汇总和清除对应环境。TensorBoard 的 `Foothold/` 仅汇总日志窗口内已结束的 square_gaps 回合。窗口内无对应样本时跳过该比率。
+
+| 标签 | 分母与统计方法 |
+| --- | --- |
+| `foothold_margin_mean` / `foothold_margin_min` | 已确认支撑脚帧的均值 / 最小值，单位 m |
+| `foot_landing_area_fraction` | 同一落脚内已确认支撑帧的平均覆盖率，再按落脚等权平均 |
+| `edge_step_rate` / `partial_support_rate` | 确认的该类落脚数除以全部有效落脚数 |
+| `gap_contact_count` | 确认的低处接触事件数 |
+| `safe_crossing_success` | 严格成功数除以已结束路线数 |
+| `support_frames` / `landing_count` / `route_count` | 跨窗口时分别用作权重。最小值取全局最小，计数直接相加 |
+
+## 续训与回放
+
+从原 40000 轮检查点恢复模型及优化器，额外 10000 轮后保存 50000 轮检查点。以下命令在仓库根目录执行。
 
 ```bash
 ./scripts/env.sh scripts/instinct_rl/train.py \
   --task=Instinct-Parkour-Target-Amp-G1-23dof-PlatformCourse-v0 \
-  --headless --livestream=0 --num_envs=512 \
-  --resume \
-  --load_run=/workspace/instinctlab/logs/instinct_rl/g1_23dof_parkour/20261018_102434 \
-  --checkpoint=model_30000.pt \
-  --logroot=logs/instinct_rl/g1_23dof_platform_course \
-  --max_iterations=10000
+  --headless --livestream=0 --num_envs=4096 --resume \
+  --load_run=/workspace/instinctlab/logs/instinct_rl/g1_23dof_gaps/20261019_210434_from20261018_102434 \
+  --checkpoint=model_40000.pt --max_iterations=10000 \
+  --logroot=logs/instinct_rl/g1_23dof_gaps_foothold
 ```
 
-此命令恢复模型与优化器并额外训练 10,000 次 PPO 迭代，从 30,000 计数到 40,000；轮次数不代表预先保证整段成功。
-从头训练时去掉 `--resume`、`--load_run`、`--checkpoint`，去掉 `--max_iterations` 后默认训练 30,000 轮。
-
-## 播放
+将下面的 `新运行目录` 替换成实际目录名。在同一个终端中按需执行 WebRTC 播放或仅导出。导出会写入新运行的 `exported/`。
 
 ```bash
-./scripts/env.sh source/instinctlab/instinctlab/tasks/parkour/scripts/play.py \
-  --task=Instinct-Parkour-Target-Amp-G1-23dof-PlatformCourse-Play-v0 \
-  --load_run=/workspace/instinctlab/logs/instinct_rl/g1_23dof_platform_course/<新运行目录> \
-  --checkpoint=model_40000.pt \
-  --num_envs=1 --livestream=2
-```
+run=/workspace/instinctlab/logs/instinct_rl/g1_23dof_gaps_foothold/新运行目录
+play=source/instinctlab/instinctlab/tasks/parkour/scripts/play.py
+task=Instinct-Parkour-Target-Amp-G1-23dof-PlatformCourse-Play-v0
 
-检查点名称以实际文件为准。
+./scripts/env.sh "$play" --task="$task" --load_run="$run" \
+  --checkpoint=model_50000.pt --num_envs=1 --livestream=2
+
+./scripts/env.sh "$play" --task="$task" --load_run="$run" \
+  --checkpoint=model_50000.pt --num_envs=1 --headless --livestream=0 --exportonnx --export_only
+```
 
 ## 配置与运行验证
 
 ```bash
 ./scripts/env.sh scripts/check_parkour_gaps.py \
-  --checkpoint=logs/instinct_rl/g1_23dof_parkour/20261018_102434/model_30000.pt \
-  --headless --livestream=0
+  --checkpoint=logs/instinct_rl/g1_23dof_gaps/20261019_210434_from20261018_102434/model_40000.pt \
+  --output=.environment/foothold-validation/gaps --headless --livestream=0
 ```
 
-检查内容：3 个种子×3 个难度的 90 个平台长度/宽度及 81 处间隙实测；所有地形的首尾平台 patch；顺序计数、跳过平台/悬空/单脚未过沟等反例；实际 PhysX 平台顶面和沟底碰撞；旧模型加载及短程仿真；重置清空进度。
-结果位于 `.environment/platform-course-check/`。上一版单横沟的记录仍保留在 `.environment/parkour-gaps-check/`，不能作为新路线的通过率。
+检查覆盖足底旋转、踩边、跨板、接触抖动、历史违规、严格晋级、部分重置、检查点兼容性及其他任务配置隔离。批量张量检查使用 4096 组输入，实际仿真使用 20 个环境。
 
-这些检查确认配置、几何和训练流程可运行。连续十平台的策略成功率需在专项训练后评估，尚未进行实体机器人验证。
+### 2026-12-16 短程校准
+
+指定 40000 轮检查点严格加载通过。20 个环境完成 100 步仿真、266 次 PhysX 碰撞查询及部分重置测试。最终短训使用 128 个环境和 6 次 PPO 更新，135 个 TensorBoard 标签的已记录数值均有限。另一次 6 次更新的导出测试中，20 组 ONNX 与 PyTorch 输出的最大绝对误差约为 1.14×10⁻⁵。
+
+同批 80 个环境中，每份权重分配 28 条平台路线，训练布局种子 0、重置种子 42、难度 0/3/6/9，各 7 条。采用确定性策略和同一套足底测量。两个分组有相同的地形列和等级，随机化参数按环境采样。只统计首回合。
+
+| 指标 | 原 40000 | 诊断 40006 |
+| --- | ---: | ---: |
+| 跨完九沟 | 28/28 | 26/28 |
+| 原条件完成且无后续失败 | 26/28 | 22/28 |
+| 严格完成 | 2/28 | 3/28 |
+| 持续踩边 | 60/1247 | 99/1380 |
+| 覆盖不足 90% | 11/1247 | 22/1380 |
+| 落脚平均投影覆盖率 | 99.65% | 99.36% |
+| 完整成功回合平均到达时间 | 18.19 s | 18.51 s |
+
+原权重在新评估器上的每步贡献均值为线速度跟踪 +0.03791、动态穿入 −0.000186、高度项 −0.000016、新余量项 −0.000299。均值包含终点停留。单脚悬空时瞬时成本可达 −0.08。少数严重踩边足以让整条路线严格失败，因此当前以原条件晋级。这批短训的踩边率和完整通行率都出现退化，尚需正式对照评估落脚精度。
+
+## 公平对照方案
+
+- 用同一套新判据重评 40000、45000、50000 轮检查点。固定仿真器版本、动力学、命令范围、随机化、路线几何和初始状态。使用确定性推理，独立重建环境或重放相同的随机化参数。只计首回合，保留 60 秒终止条件。
+- 固定难度 0、3、6、9，在训练布局和额外布局各用多个重置种子。按最大沟宽分组，单列包含 35 cm 间隙的路线。每组同时报告原成功率、全程无后续失败率、严格成功率、落脚数、踩边率、支撑率、最小余量、到达时间、停滞和跌倒。失败路线保留在分母中。
+- 对照试验从同一 40000 轮模型、相同并行数、优化器状态和训练预算出发。A 组将 `env.rewards.rewards.foothold_margin.weight=0` 并将虚拟网格改回 X=[−0.025, 0.12]、Y=[−0.03, 0.03]。B 组只扩网格，权重仍为零。C 组扩网格并启用 −1，必要时另测 −0.5。统一用 20 cm 足底评价。以落脚改善且原通行率、时间与稳定性可接受为选型依据。

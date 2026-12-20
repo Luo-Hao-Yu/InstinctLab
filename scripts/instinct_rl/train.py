@@ -118,6 +118,36 @@ def auto_affinity():
     print("Affinity auto updated to:", core_mask, "for rank:", rank)
 
 
+class FootholdRunner(OnPolicyRunner):
+    """Log pooled landing counts instead of averaging per-reset percentages."""
+
+    def rollout_step(self, obs, extra_obs):
+        # Isaac retains extras until the next reset, including 0/0 reward rates
+        # from the initial zero-length reset. Only log fresh episode summaries.
+        self.env.unwrapped.extras.pop("log", None)
+        return super().rollout_step(obs, extra_obs)
+
+    def log(self, locs, width=80, pad=35):
+        if dist.is_initialized():
+            # Parent gathers each episode metric on every rank, in the same order.
+            have_episodes = torch.tensor(int(bool(locs["ep_infos"])), device=self.device)
+            dist.all_reduce(have_episodes, op=dist.ReduceOp.MIN)
+            if not have_episodes.item():
+                locs = dict(locs, ep_infos=[])
+        super().log(locs, width, pad)
+        command = self.env.unwrapped.command_manager.get_term("base_velocity")
+        stats = command.consume_foothold_stats()
+        # Empty logging windows have no rate. Do not turn them into zero scores.
+        values = dict(zip(stats, torch.stack(list(stats.values())).tolist()))
+        if not values["route_count"]:
+            return
+        episode_keys = {"route_count", "landing_count", "gap_contact_count", "safe_crossing_success", "support_frames"}
+        for name, value in values.items():
+            if not values["landing_count"] and name not in episode_keys:
+                continue
+            self.writer_mp_add_scalar("Foothold/" + name, value, self.current_learning_iteration)
+
+
 @hydra_task_config(args_cli.task, "instinct_rl_cfg_entry_point")
 def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agent_cfg: InstinctRlOnPolicyRunnerCfg):
     """Train with Instinct-RL agent."""
@@ -201,7 +231,8 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
     env = InstinctRlVecEnvWrapper(env)
 
     # create runner from instinct-rl
-    runner = OnPolicyRunner(env, agent_cfg.to_dict(), log_dir=log_dir, device=agent_cfg.device)
+    runner_cls = FootholdRunner if hasattr(env_cfg, "foothold") else OnPolicyRunner
+    runner = runner_cls(env, agent_cfg.to_dict(), log_dir=log_dir, device=agent_cfg.device)
     # # write git state to logs
     runner.add_git_repo_to_log(__file__)
     # load the checkpoint
@@ -231,6 +262,8 @@ def main(env_cfg: ManagerBasedRLEnvCfg | DirectRLEnvCfg | DirectMARLEnvCfg, agen
         num_learning_iterations=agent_cfg.max_iterations,
         init_at_random_ep_len=getattr(agent_cfg, "init_at_random_ep_len", False),
     )
+    if isinstance(runner, FootholdRunner) and runner.writer is not None:
+        runner.writer.close()
 
     if args_cli.cprofile:
         cprofile.disable()

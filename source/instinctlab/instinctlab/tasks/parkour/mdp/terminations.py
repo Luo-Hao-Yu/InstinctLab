@@ -51,6 +51,12 @@ def root_height_below_env_origin_minimum(
     return asset.data.root_pos_w[:, 2] - terrain_base_height < minimum_height
 
 
+def foothold_course_out_of_bounds(env: ManagerBasedRLEnv) -> torch.Tensor:
+    """Capture the pre-reset pose even when the optional reward weight is zero."""
+    env.command_manager.get_term("base_velocity").sample_course()
+    return platform_course_out_of_bounds(env)
+
+
 def platform_course_out_of_bounds(env: ManagerBasedRLEnv) -> torch.Tensor:
     """Keep gap-course roots over the 60-cm corridor; no walking beside the platforms."""
     command = env.command_manager.get_term("base_velocity")
