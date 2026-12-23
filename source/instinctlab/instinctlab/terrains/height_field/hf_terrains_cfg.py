@@ -214,3 +214,18 @@ class PerlinSquareGapTerrainCfg(HfTerrainBaseCfg, WallTerrainCfgMixin):
     border_width: float = 0.0
 
     perlin_cfg: PerlinPlaneTerrainCfg | None = None
+
+
+@configclass
+class ShallowGapTerrainCfg(PerlinSquareGapTerrainCfg):
+    """平整木板、两侧低地及沟底共用一份视觉和碰撞高度场。"""
+
+    function = hf_terrains.shallow_gap_terrain
+    layout: str = "shallow_gap"
+    platform_count: int = 16
+    platform_length: float = 0.60
+    platform_width: float = 0.90
+    start_length: float = 4.0
+    finish_length: float = 2.0
+    gap_distance_range: tuple[float, float] = (0.20, 0.20)
+    gap_depth: tuple[float, float] = (0.05, 0.05)

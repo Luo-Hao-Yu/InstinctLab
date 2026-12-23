@@ -21,6 +21,16 @@ def platform_course_bounds(difficulty, cfg, seed=0):
     maximum = round((cfg.gap_distance_range[0] + difficulty * np.ptp(cfg.gap_distance_range)) / scale)
     if minimum < 3 or maximum < minimum:
         raise ValueError("Course gaps need at least three grid intervals and ordered width limits.")
+    if getattr(cfg, "layout", None) == "shallow_gap":
+        # 首尾木板与出发台、终点台齐平相接，共用连续支撑区，避免多算两个沟和虚拟边缘。
+        if cfg.gap_distance_range[0] != cfg.gap_distance_range[1]:
+            raise ValueError("Shallow-gap planks require a fixed gap width.")
+        gap = cfg.gap_distance_range[0]
+        total = cfg.start_length + count * length + (count - 1) * gap + cfg.finish_length
+        starts = -total / 2 + cfg.start_length + np.arange(count) * (length + gap)
+        bounds = np.stack((starts, starts + length), axis=-1)
+        bounds[0, 0], bounds[-1, 1] = -total / 2, total / 2
+        return bounds
     rng = np.random.default_rng(np.random.SeedSequence([int(seed or 0), int(round(difficulty * 1e9))]))
     gaps = rng.integers(minimum, maximum + 1, size=count - 1)
     gaps[0] = maximum

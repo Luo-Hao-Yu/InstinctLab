@@ -141,9 +141,12 @@ class FootholdRunner(OnPolicyRunner):
         values = dict(zip(stats, torch.stack(list(stats.values())).tolist()))
         if not values["route_count"]:
             return
-        episode_keys = {"route_count", "landing_count", "gap_contact_count", "safe_crossing_success", "support_frames"}
+        deck_metrics = {"edge_step_rate", "partial_support_rate", "foot_landing_area_fraction",
+                        "foothold_margin_mean", "foothold_margin_min"}
         for name, value in values.items():
-            if not values["landing_count"] and name not in episode_keys:
+            if not values["landing_count"] and name in deck_metrics:
+                continue
+            if name == "gap_contact_rate" and not values["all_landing_count"]:
                 continue
             self.writer_mp_add_scalar("Foothold/" + name, value, self.current_learning_iteration)
 

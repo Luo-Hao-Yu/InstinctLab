@@ -47,3 +47,15 @@ for task_id, env_cfg in (
             "instinct_rl_cfg_entry_point": f"{agents.__name__}.instinct_rl_amp_cfg:G1Parkour23DofPPORunnerCfg",
         },
     )
+
+
+for suffix, env_cfg in (("", "G1ShallowGapEnvCfg"), ("-Play", "G1ShallowGapPlayCfg")):
+    gym.register(
+        id=f"Instinct-Parkour-Target-Amp-G1-23dof-ShallowGap{suffix}-v0",
+        entry_point="instinctlab.envs:InstinctRlEnv",
+        disable_env_checker=True,
+        kwargs={
+            "env_cfg_entry_point": f"{task_entry}.g1_23dof_shallow_gap_cfg:{env_cfg}",
+            "instinct_rl_cfg_entry_point": f"{agents.__name__}.instinct_rl_amp_cfg:G1ShallowGapRunnerCfg",
+        },
+    )

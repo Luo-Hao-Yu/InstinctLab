@@ -9,9 +9,11 @@
 *.obj filter=lfs diff=lfs merge=lfs -text
 *.gif filter=lfs diff=lfs merge=lfs -text
 *.png filter=lfs diff=lfs merge=lfs -text
-# Store the two small Parkour diagrams directly in Git.
+# Store small Parkour diagrams directly in Git.
 source/instinctlab/instinctlab/tasks/parkour/foot_grid.png -filter binary
 source/instinctlab/instinctlab/tasks/parkour/margin_cases.png -filter binary
+source/instinctlab/instinctlab/tasks/parkour/shallow_depth.png -filter binary
+source/instinctlab/instinctlab/tasks/parkour/shallow_geometry.png -filter binary
 *.jpg filter=lfs diff=lfs merge=lfs -text
 *.psd filter=lfs diff=lfs merge=lfs -text
 *.mp4 filter=lfs diff=lfs merge=lfs -text

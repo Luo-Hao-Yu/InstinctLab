@@ -102,9 +102,12 @@ class GapCrossingCommand(PoseVelocityCommand):
 class FootholdCrossingCommand(GapCrossingCommand):
     """Sample the course before auto-reset, including the last physics frame."""
 
+    def _make_tracker(self, env):
+        return FootholdTracker(env.cfg.foothold, self.num_envs, self.device, env.step_dt)
+
     def __init__(self, cfg, env):
         super().__init__(cfg, env)
-        self.footholds = FootholdTracker(env.cfg.foothold, self.num_envs, self.device, env.step_dt)
+        self.footholds = self._make_tracker(env)
         self.contact_ids = [self.contact.body_names.index(self.robot.body_names[i]) for i in self.feet_ids]
         self._sample_step = -1
         self.totals = {
@@ -124,9 +127,12 @@ class FootholdCrossingCommand(GapCrossingCommand):
         bounds, feet, stable = self._update_crossing()
         self.footholds.update(
             feet, self.robot.data.body_quat_w[:, self.feet_ids],
-            self.contact.data.net_forces_w[:, self.contact_ids],
+            self._foot_contacts(),
             bounds, self.platform_half_width, self.is_gap_env, stable,
         )
+
+    def _foot_contacts(self):
+        return self.contact.data.net_forces_w[:, self.contact_ids]
 
     @property
     def safe_crossing_success(self):
@@ -162,6 +168,9 @@ class FootholdCrossingCommand(GapCrossingCommand):
             value.zero_()
         self.min_margin.fill_(torch.inf)
         data = dict(zip(self.totals, totals.unbind()))
+        return self._format_stats(data, minimum)
+
+    def _format_stats(self, data, minimum):
         steps = data["landings"].clamp_min(1)
         return {
             "foothold_margin_mean": data["margin_sum"] / data["support_frames"].clamp_min(1),

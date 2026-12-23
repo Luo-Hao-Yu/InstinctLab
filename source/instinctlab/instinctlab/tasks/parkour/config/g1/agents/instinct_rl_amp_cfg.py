@@ -88,3 +88,8 @@ class G1ParkourPPORunnerCfg(InstinctRlOnPolicyRunnerCfg):
 @configclass
 class G1Parkour23DofPPORunnerCfg(G1ParkourPPORunnerCfg):
     experiment_name = "g1_23dof_parkour"
+
+
+@configclass
+class G1ShallowGapRunnerCfg(G1Parkour23DofPPORunnerCfg):
+    experiment_name = "g1_23dof_shallow_gap"

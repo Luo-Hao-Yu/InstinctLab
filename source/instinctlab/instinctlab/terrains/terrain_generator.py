@@ -25,7 +25,7 @@ class PlatformCourseTerrainGenerator(TerrainGenerator):
         return super()._get_terrain_mesh(difficulty, cfg)
 
     def _add_sub_terrain(self, mesh, origin, row, col, sub_terrain_cfg):
-        if getattr(sub_terrain_cfg, "layout", None) == "platform_course":
+        if getattr(sub_terrain_cfg, "layout", None) in ("platform_course", "shallow_gap"):
             sub_terrain_cfg = sub_terrain_cfg.copy()
             bounds = platform_course_bounds(self._current_difficulty, sub_terrain_cfg, self.cfg.seed)
             self.platform_bounds[row, col] = bounds
@@ -39,6 +39,12 @@ class PlatformCourseTerrainGenerator(TerrainGenerator):
                 self.flat_patches[key][row, col, :, 0] = torch.as_tensor(bounds[:, edge], device=self.device)
             for key, index in (("init_pos", 0), ("target", -1)):
                 center = float(bounds[index].mean())
+                if sub_terrain_cfg.layout == "shallow_gap":
+                    # 采样中心对齐独立的起终点平台中心，不含相连的第一/最后一块木板。
+                    if key == "init_pos":
+                        center = bounds[0, 0] + sub_terrain_cfg.start_length / 2
+                    else:
+                        center = bounds[-1, 1] - sub_terrain_cfg.finish_length / 2
                 patch = sub_terrain_cfg.flat_patch_sampling[key]
                 patch.x_range = (center - 0.025, center + 0.025)
                 patch.y_range = (-0.025, 0.025)

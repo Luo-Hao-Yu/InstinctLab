@@ -6,6 +6,8 @@
 共享的 `config/parkour_env_cfg.py` 仍为 29DoF Parkour 和十平台任务提供专项配置。
 机器人、动作维度、AMP 数据集和已有检查点没有改变。
 
+实机 5 cm 高、20 cm 间隙的 16 块木板场景见 [ShallowGap 专项续训、回放和验收](SHALLOW_GAP.md)。
+
 ## 地形与路线
 
 | 名称 | 比例 | 用途 |

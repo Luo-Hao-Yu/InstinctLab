@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import numpy as np
 import scipy.interpolate as interpolate
+import trimesh
 from typing import TYPE_CHECKING
 
-from isaaclab.terrains.height_field.utils import height_field_to_mesh
+from isaaclab.terrains.height_field.utils import convert_height_field_to_mesh, height_field_to_mesh
 
 from instinctlab.terrains.platform_course import platform_course_bounds
 from instinctlab.utils.perlin import generate_fractal_noise_2d
@@ -1239,6 +1240,38 @@ def perlin_cross_stone_terrain(difficulty: float, cfg: hf_terrains_cfg.PerlinCro
 
     # round off the heights to the nearest vertical step
     return np.rint(hf_raw).astype(np.int16)
+
+
+def shallow_gap_terrain(difficulty: float, cfg: hf_terrains_cfg.ShallowGapTerrainCfg):
+    """生成连续浅沟木板。直接转换整块高度场，避免默认装饰器在地块外沿补出等高边框。"""
+    depth, scale = cfg.gap_depth[0], cfg.horizontal_scale
+    if cfg.gap_depth[1] != depth or cfg.slope_threshold is None or depth <= cfg.slope_threshold * scale:
+        raise ValueError("Shallow gaps require a fixed depth large enough for vertical wall correction.")
+    bounds = platform_course_bounds(difficulty, cfg)
+    origin = np.array([cfg.size[0] / 2, cfg.size[1] / 2, 0.0])
+
+    # 平面内部等高的冗余行列可省去，只保留台阶及其左右相邻网格线供 Isaac Lab 垂直校正。
+    def grid_lines(edges, dimension):
+        cells = np.asarray(edges).reshape(-1) / scale
+        if not np.allclose(cells, np.rint(cells)) or cells.min() < 2 or cells.max() > dimension / scale - 2:
+            raise ValueError("Shallow-gap edges must fit inside the tile and align with horizontal_scale.")
+        adjacent = np.rint(cells)[:, None] + np.arange(-1, 2)
+        return np.unique(np.r_[0, adjacent.ravel(), round(dimension / scale)]) * scale
+
+    x = grid_lines(bounds + origin[0], cfg.size[0])
+    y = grid_lines(origin[1] + np.array([-0.5, 0.5]) * cfg.platform_width, cfg.size[1])
+    heights = np.full((len(x), len(y)), -round(depth / cfg.vertical_scale), dtype=np.int16)
+    inside_y = np.abs(y - origin[1]) <= cfg.platform_width / 2 + 1e-6
+    for left, right in bounds + origin[0]:
+        inside_x = (x >= left - 1e-6) & (x <= right + 1e-6)
+        heights[np.ix_(inside_x, inside_y)] = 0
+
+    # 校正只移动整格顶点；将压缩网格索引还原为实际米制坐标。台面始终在 z=0。
+    vertices, faces = convert_height_field_to_mesh(heights, scale, cfg.vertical_scale, cfg.slope_threshold)
+    for axis, lines in enumerate((x, y)):
+        vertices[:, axis] = lines[np.rint(vertices[:, axis] / scale).astype(int)]
+    mesh = trimesh.Trimesh(vertices=vertices, faces=faces, validate=True)
+    return [mesh], origin
 
 
 @generate_wall

@@ -91,7 +91,7 @@ class FootholdTracker:
         self.minimum[ids] = torch.inf
         self.last_platform[ids] = -1
 
-    def geometry(self, position, orientation, forces, bounds, half_width):
+    def _projection(self, position, orientation, bounds, half_width):
         """Positions are tile-relative; orientations are world wxyz (tiles have parallel axes)."""
         rotation = matrix_from_quat(orientation)
         corners = self.corners @ rotation.transpose(-1, -2) + position.unsqueeze(2)
@@ -116,10 +116,15 @@ class FootholdTracker:
         xy += (position[..., :2] + self.cfg.sole_z * rotation[..., :2, 2]).unsqueeze(2)
         inside = (xy[..., 0] >= left[..., None]) & (xy[..., 0] <= right[..., None])
         area = (inside & (xy[..., 1].abs() <= half_width)).float().mean(-1)
+        return margin, area, platform, spheres, (rotation[..., 2, 2] > 0) & (hits.amax(-1) > 0)
+
+    def geometry(self, position, orientation, forces, bounds, half_width):
+        margin, area, platform, spheres, above_deck = self._projection(position, orientation, bounds, half_width)
         # Reject predominantly horizontal wall loads, inverted feet and bottom contacts.
         loaded = forces[..., 2] >= self.cfg.contact_threshold
         vertical = forces[..., 2] >= self.cfg.min_vertical_ratio * forces[..., :2].norm(dim=-1)
-        top = loaded & vertical & (rotation[..., 2, 2] > 0) & (hits.amax(-1) > 0)
+        top = loaded & vertical & above_deck
+        sphere_bottom = spheres[..., 2] - self.cfg.sphere_radius
         bottom = loaded & vertical & (sphere_bottom.amin(-1) < -self.cfg.top_tolerance) & ~top
         return margin, area, platform, top, loaded, bottom
 
@@ -128,7 +133,7 @@ class FootholdTracker:
         self.age += 1
         eligible = is_gap[:, None] & (self.age[:, None] > self.warmup)
         # Ignore spawn contacts on deck zero until the foot has lifted.
-        self.off_ticks.copy_(torch.where(eligible & ~top, self.off_ticks + 1, 0))
+        self.off_ticks.copy_(torch.where(eligible & ~self._in_contact(top, bottom), self.off_ticks + 1, 0))
         self.armed |= eligible & ((self.off_ticks >= self.release) | (top & (platform > 0)))
         top &= eligible
         released = self.off_ticks >= self.release
@@ -156,12 +161,7 @@ class FootholdTracker:
         new_partial = (self.partial_ticks >= self.confirm) & self.active & ~self.seen_partial
         self.seen_edge |= new_edge
         self.seen_partial |= new_partial
-        gap = eligible & bottom
-        self.gap_ticks.copy_(torch.where(gap, self.gap_ticks + 1, 0))
-        self.gap_off.copy_(torch.where(gap, 0, self.gap_off + 1))
-        new_gap = (self.gap_ticks >= self.confirm) & ~self.seen_gap
-        self.seen_gap |= new_gap
-        self.seen_gap &= self.gap_off < self.release
+        new_gap = self._gap_events(eligible, top, bottom)
         self.invalid_ticks.copy_(torch.where(eligible & loaded & ~top, self.invalid_ticks + 1, 0))
         self.violated |= (new_edge | new_partial | (self.invalid_ticks >= self.confirm)).any(dim=1)
 
@@ -182,6 +182,21 @@ class FootholdTracker:
 
         # Only one confirmed supporting foot is needed on intermediate decks.
         valid = confirmed & ~edge & ~partial
+        self._update_progress(valid, confirmed, platform, bounds, stable)
+
+    def _in_contact(self, top, bottom):
+        return top
+
+    def _gap_events(self, eligible, top, bottom):
+        gap = eligible & bottom
+        self.gap_ticks.copy_(torch.where(gap, self.gap_ticks + 1, 0))
+        self.gap_off.copy_(torch.where(gap, 0, self.gap_off + 1))
+        new_gap = (self.gap_ticks >= self.confirm) & ~self.seen_gap
+        self.seen_gap |= new_gap
+        self.seen_gap &= self.gap_off < self.release
+        return new_gap
+
+    def _update_progress(self, valid, confirmed, platform, bounds, stable):
         self.progress += (valid & (platform == self.progress[:, None] + 1)).any(dim=1).long()
         final = bounds.shape[1] - 1
         both = (valid & (platform == final)).all(dim=1)
