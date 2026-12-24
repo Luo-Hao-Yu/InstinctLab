@@ -26,6 +26,7 @@ try:
     from instinct_rl.utils.utils import get_subobs_size
 
     import instinctlab.tasks  # noqa: F401
+    from check_max_plus import check_max_plus
     from check_shallow_contacts import check_shallow_contacts
     from check_shallow_depth import check_shallow_depth
     from check_shallow_geometry import check_shallow_geometry
@@ -45,11 +46,13 @@ try:
         assert course.platform_count == 16 and course.gap_depth == (0.05, 0.05)
         assert course.gap_distance_range == (0.2, 0.2) and course.perlin_cfg is None
         assert scene.foothold.confirm_s == 0.04 and scene.foothold.top_tolerance == 0.015
+    check_max_plus(cfg.sim.device)
     check_shallow_contacts(cfg, cfg.sim.device)
     for suffix in ("", "-Play", "-23dof", "-23dof-Play", "-23dof-PlatformCourse", "-23dof-PlatformCourse-Play"):
         other = parse_env_cfg(f"Instinct-Parkour-Target-Amp-G1{suffix}-v0")
         assert not hasattr(other.rewards.rewards, "gap_contact")
         assert not hasattr(other.rewards.rewards, "safe_gap_progress")
+        assert not hasattr(other.rewards.rewards, "max_plus_timing")
         assert other.scene.terrain.terrain_generator.sub_terrains["square_gaps"].layout != "shallow_gap"
         if "PlatformCourse" in suffix:
             assert other.foothold.top_tolerance == 0.06
@@ -75,10 +78,15 @@ try:
         print("DEPTH_OK", report["depth"], flush=True)
         base.reset(seed=args.seed)
         obs, _ = env.get_observations()
+        timing_sum = torch.zeros_like(cmd.gait.score)
         for i in range(100):
             action = model.act_inference(obs)
             obs, rew, done, info = env.step(action)
             assert torch.isfinite(obs).all() and torch.isfinite(rew).all() and torch.isfinite(action).all()
+            timing = base.reward_manager._termwise_reward_buf["rewards"]["max_plus_timing"]
+            assert not timing[~cmd.is_gap_env].any()
+            timing_sum += timing.abs()
+        assert timing_sum.sum() > 0 and cmd.gait.consume()["matched_events"] > 0
         assert cmd.footholds.counts["landings"].sum() > 0
         print("LANDINGS", cmd.footholds.counts["landings"].sum().item(), flush=True)
         cmd.consume_foothold_stats()
@@ -94,6 +102,8 @@ try:
         assert stats["route_count"] == (cmd.is_gap_env & ended.bool()).sum()
         assert torch.isfinite(torch.stack(list(stats.values()))).all()
         assert not cmd.footholds.gap_violation[ended.bool()].any()
+        assert (cmd.gait.expected[ended.bool()] == -1).all()
+        assert not cmd.gait.contact[ended.bool()].any()
         if args.baseline:
             report["baseline"] = evaluate_shallow_gap(env, model, args.seed, args.output)
     (args.output / "validation.json").write_text(json.dumps(report, indent=2))

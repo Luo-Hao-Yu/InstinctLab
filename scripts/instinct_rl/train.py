@@ -136,6 +136,10 @@ class FootholdRunner(OnPolicyRunner):
                 locs = dict(locs, ep_infos=[])
         super().log(locs, width, pad)
         command = self.env.unwrapped.command_manager.get_term("base_velocity")
+        if hasattr(command, "gait"):
+            timing = command.gait.consume()
+            for name, value in timing.items():
+                self.writer_mp_add_scalar("MaxPlus/" + name, value, self.current_learning_iteration)
         stats = command.consume_foothold_stats()
         # Empty logging windows have no rate. Do not turn them into zero scores.
         values = dict(zip(stats, torch.stack(list(stats.values())).tolist()))

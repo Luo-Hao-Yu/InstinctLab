@@ -8,6 +8,7 @@ from isaacsim.core.simulation_manager import SimulationManager
 
 from .commands.gap_crossing_command import FootholdCrossingCommand
 from .foothold import FootholdCfg, FootholdTracker
+from .max_plus import MaxPlusGait
 
 
 @configclass
@@ -185,6 +186,12 @@ class ShallowGapCommand(FootholdCrossingCommand):
         course = self.terrain.cfg.terrain_generator.sub_terrains["square_gaps"]
         self.start_length = course.start_length
         self.finish_length = course.finish_length
+        self.gait = MaxPlusGait(env.cfg.max_plus, self.num_envs, self.device)
+        # 足底模块使用 PhysX 顺序，时序模型固定使用左、右顺序。
+        names = [self.robot.body_names[i] for i in self.feet_ids]
+        self.gait_order = torch.tensor(
+            [names.index(f"{side}_ankle_roll_link") for side in ("left", "right")], device=self.device
+        )
         if course.gap_depth != (env.cfg.foothold.depth, env.cfg.foothold.depth):
             raise ValueError("Shallow-gap contact height must match the physical depth")
         capacity = env.cfg.foothold.points_per_foot
@@ -235,6 +242,22 @@ class ShallowGapCommand(FootholdCrossingCommand):
         self.goal_hold_time.copy_(ft.no_gap_hold * self._env.step_dt)
         self.metrics["crossing_success"].copy_(ft.ordinary_success)
         self.metrics["gaps_crossed"].copy_(self.gaps_crossed)
+        # 只在木板路线有前进意图时调度。踩沟、侧面接触或到达末板时解除同步。
+        speed = self.vel_command_b[:, 0]
+        enabled = (
+            ft.started & (ft.age > ft.warmup) & (speed > self.gait.cfg.min_command)
+            & (self.gaps_crossed < self.platform_count - 1)
+            & ~(ft.gap_support | ft.side | ft.wall).any(1)
+        )
+        self.gait.update(
+            now=ft.age * self._env.step_dt,
+            on=ft.on_ticks.index_select(1, self.gait_order) >= ft.confirm,
+            off=ft.off_ticks.index_select(1, self.gait_order) >= ft.release,
+            enabled=enabled,
+            speed=speed,
+            plank=root[:, 0] >= bounds[:, 0, 1] - self.gait.cfg.approach_m,
+            advancing=data.root_lin_vel_b[:, 0] > self.gait.cfg.min_forward_speed,
+        )
 
     def _foot_contacts(self):
         """按每个传感器的起始索引/点数还原 GPU 缓冲，过滤空位及无效点。"""
@@ -264,6 +287,7 @@ class ShallowGapCommand(FootholdCrossingCommand):
 
     def reset(self, env_ids=None):
         ids = slice(None) if env_ids is None else env_ids
+        self.gait.reset(ids)
         manager = self._env.termination_manager
         done = manager.dones[ids] & self.is_gap_env[ids] & (self.footholds.age[ids] > 0)
         self.totals["completed"] += (done & self.completed[ids]).sum()

@@ -5,6 +5,7 @@ import copy
 from isaaclab.managers import CurriculumTermCfg, RewardTermCfg
 from isaaclab.utils import configclass
 
+from instinctlab.tasks.parkour.mdp.max_plus import MaxPlusCfg, max_plus_timing
 from instinctlab.tasks.parkour.mdp.shallow_gap import (
     ShallowGapCfg,
     ShallowGapCommand,
@@ -36,11 +37,14 @@ def _configure_shallow(cfg):
     # 50 Hz 下每只脚每步 -0.2，每道安全跨越只奖励一次 +0.5。
     cfg.rewards.rewards.gap_contact = RewardTermCfg(func=gap_contact, weight=-10.0)
     cfg.rewards.rewards.safe_gap_progress = RewardTermCfg(func=safe_gap_progress, weight=25.0)
+    # 50 Hz 下单步最多 +0.00012，设为 0 可保留同口径时序监测做基线。
+    cfg.rewards.rewards.max_plus_timing = RewardTermCfg(func=max_plus_timing, weight=0.01)
 
 
 @configclass
 class G1ShallowGapEnvCfg(G1Parkour23DofPlatformCourseEnvCfg):
     foothold: ShallowGapCfg = ShallowGapCfg()
+    max_plus: MaxPlusCfg = MaxPlusCfg()
 
     def __post_init__(self):
         super().__post_init__()
@@ -50,6 +54,7 @@ class G1ShallowGapEnvCfg(G1Parkour23DofPlatformCourseEnvCfg):
 @configclass
 class G1ShallowGapPlayCfg(G1Parkour23DofPlatformCourseEnvCfg_PLAY):
     foothold: ShallowGapCfg = ShallowGapCfg()
+    max_plus: MaxPlusCfg = MaxPlusCfg()
 
     def __post_init__(self):
         super().__post_init__()
